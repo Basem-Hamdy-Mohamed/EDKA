@@ -182,6 +182,7 @@ FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)")
 MDLINK_RE = re.compile(r"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)")
 FENCE_RE = re.compile(r"```.*?```", re.S)
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 PMARK_RE = re.compile(r"⟦p\.(\d+)⟧")
 SRC_TAG_RE = re.compile(r"⟦src:([^⟧]+)⟧")
 CALC_MARK = "⟦calc⟧"
@@ -544,15 +545,16 @@ class Wiki:
             return self.raw_root / name
         return self.root / name
 
-    def raw_text(self, sid, pages=None, normalise=True):
-        """Text of a source's raw file, limited to `pages` when the format allows. None if unavailable."""
+    def raw_text(self, sid, pages=None, normalise=True, mode=""):
+        """Text of a source's raw file, limited to `pages` when the format allows. None if unavailable.
+        mode "raw" = PDF text in content-stream order (pdftotext -raw), which keeps two-column pages apart."""
         s = self.sources.get(sid)
         if not s:
             return None
         rp = self.raw_path(s)
         if not rp.is_file():
             return None
-        key = (sid, tuple(sorted(pages)) if pages else None, normalise)
+        key = (sid, tuple(sorted(pages)) if pages else None, normalise, mode)
         if key in self._raw_cache:
             return self._raw_cache[key]
         txt = None
@@ -563,8 +565,10 @@ class Wiki:
                 txt = " ".join(parts[i + 1] for i in range(1, len(parts) - 1, 2) if int(parts[i]) in pages)
             else:
                 txt = raw
+        elif mode and rp.suffix.lower() != ".pdf":
+            txt = None                                 # an alternative order exists only for PDFs
         elif rp.suffix.lower() == ".pdf":
-            doc = self.pdf_pages(sid, rp)
+            doc = self.pdf_pages(sid, rp, mode)
             if doc is not None:
                 txt = "\n".join(doc[n - 1] for n in sorted(pages) if 0 < n <= len(doc)) if pages else "\n".join(doc)
         if txt is not None:
@@ -572,12 +576,14 @@ class Wiki:
         self._raw_cache[key] = txt
         return txt
 
-    def pdf_pages(self, sid, rp):
+    def pdf_pages(self, sid, rp, mode=""):
         """Text of every page of a PDF, extracted ONCE per file (pdftotext splits pages with a form feed).
         Kept in memory for this run and on disk in <root>/.edka-cache, keyed by the file's size and time,
         so later runs skip the extraction. Returns a list of page texts, or None."""
         st = rp.stat()
         key = f"{hashlib.sha1(str(rp.resolve()).encode('utf-8')).hexdigest()[:16]}-{st.st_size}-{int(st.st_mtime)}"
+        if mode:
+            key += f"-{mode}"
         if key in self._pdf_cache:
             return self._pdf_cache[key]
         cache_dir = self.root / self.cfg.get("cache_dir", ".edka-cache")
@@ -600,7 +606,8 @@ class Wiki:
                 shutil.copy2(rp, Path(tmp) / "src.pdf")
                 cwd, name = tmp, "src.pdf"
             try:
-                res = subprocess.run([exe, "-enc", "UTF-8", name, "-"], capture_output=True, cwd=cwd)
+                res = subprocess.run([exe] + ([f"-{mode}"] if mode else []) + ["-enc", "UTF-8", name, "-"],
+                                     capture_output=True, cwd=cwd)
             finally:
                 if tmp:
                     shutil.rmtree(tmp, ignore_errors=True)
@@ -914,10 +921,21 @@ QUOTE_LABEL_RE = re.compile(r"^\W{0,3}?\s*(\*{1,2}|_{1,2})[^*_\n]{1,90}?:\s*\1\s
 CAPTION_TAIL_RE = re.compile(r"\s*[—–-]\s*(graphic|figure|drawing|diagram|image|table)s?\b[^\n]{0,40}?\bnot (reproduced|transcribed)\b.*$", re.I)
 
 
+# an italic parenthetical inside a quote is an editor's annotation ("*(p.12)*", "*(Annex A, explanatory)*")
+EDITOR_PAREN_RE = re.compile(r"(?<![*_])([*_])\([^()\n]{1,80}\)\1(?![*_])")
+
+
+def dehyphen(s):
+    """Join words split by a hyphen at a line end ("con- cealed") and ignore hyphens between letters, on both
+    sides of the comparison, so print hyphenation does not count as a difference."""
+    return re.sub(r"(?<=[^\W\d_])-\s?(?=[^\W\d_])", "", s)
+
+
 def quote_core(q):
     """The part of a blockquote that must match the source: without a leading label and an editorial caption tail."""
     core = QUOTE_LABEL_RE.sub("", q, count=1)
     core = CAPTION_TAIL_RE.sub("", core)
+    core = EDITOR_PAREN_RE.sub(" ", core)
     return core if core.strip() else q
 
 
@@ -940,17 +958,27 @@ def check_verbatim(w, rp, sid, pages, body, r):
     if raw is None:
         r.add("W115", rp, f"{sid}: raw text not available")
         return
+    raw = dehyphen(raw)
+    alt = None                                         # the -raw reading order, fetched only when needed
     boundary = re.compile(r"[.;:!?](?:\s|$)")
     for q in quotes:
-        frags = [norm_text(f) for f in re.split(r"…|\.\.\.", quote_core(q))]
+        frags = [dehyphen(norm_text(f)) for f in re.split(r"…|\.\.\.", quote_core(q))]
         frags = [f for f in frags if len(f) >= 3]
         if not frags:
             continue
         missing = [f for f in frags if f not in raw]
+        src = raw
+        if missing:
+            # two-column pages: the default extraction can interleave the columns; retry in stream order
+            if alt is None:
+                a = w.raw_text(sid, pages, mode="raw")
+                alt = dehyphen(a) if a is not None else ""
+            if alt and all(f in alt for f in frags):
+                missing, src = [], alt
         if missing:
             r.add("E016", rp, f'not in raw: "{missing[0][:70]}"')
             continue
-        m = re.search("(.*?)".join(re.escape(f) for f in frags), raw, re.S)
+        m = re.search("(.*?)".join(re.escape(f) for f in frags), src, re.S)
         if not m:
             r.add("E016", rp, f'fragments out of order: "{q[:70]}"')
             continue
@@ -1632,7 +1660,7 @@ def check_links(w, r):
     for p, pg in w.pages.items():
         if p.stem.lower() == "log":  # history: old links are expected to rot
             continue
-        text = FENCE_RE.sub("", pg["body"])
+        text = INLINE_CODE_RE.sub("", FENCE_RE.sub("", pg["body"]))   # a link shown as code is an example, not a link
         for l in WIKILINK_RE.findall(text):
             l = l.strip()
             if "..." in l or not l:

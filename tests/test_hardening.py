@@ -321,3 +321,22 @@ class TestEqualRank(unittest.TestCase):
         self.assertIsNone(g)
         self.assertIn("same level", note)
         self.assertEqual(edka.governing(self.PROF, ["a", "c"])[0], "a")
+
+
+class TestPrintArtefacts(unittest.TestCase):
+    """v0.2.5: print hyphenation and italic editor annotations are not differences."""
+
+    def test_dehyphen(self):
+        self.assertEqual(edka.dehyphen("the con- cealed space"), "the concealed space")
+        self.assertEqual(edka.dehyphen("tensioned-membrane"), edka.dehyphen("tensionedmembrane"))
+        self.assertEqual(edka.dehyphen("-10 to 2-3"), "-10 to 2-3")
+
+    def test_editor_parenthetical(self):
+        self.assertEqual(edka.norm_text(edka.quote_core("**A.1** *(Annex A, explanatory)* Text here. *(p.12)*")),
+                         "a.1 text here.")
+        self.assertIn("(not italic)", edka.quote_core("Text (not italic) stays."))
+
+
+class TestCodeSpanLinks(unittest.TestCase):
+    def test_link_in_inline_code_is_ignored(self):
+        self.assertEqual(edka.WIKILINK_RE.findall(edka.INLINE_CODE_RE.sub("", "see `[[Clash Test]]` and [[real]]")), ["real"])
