@@ -270,3 +270,31 @@ class TestExplain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestQuoteFormatting(unittest.TestCase):
+    """v0.2.4: list bullets, a leading label and a caption's editorial tail are formatting, not quoted text."""
+
+    def test_bullets_stripped(self):
+        self.assertEqual(edka.blockquotes("> - (1) Assembly use\n> - (2) Business"), ["(1) Assembly use (2) Business"])
+
+    def test_label_and_tail(self):
+        self.assertEqual(edka.quote_core("💬 **Handbook commentary (7.2.1):** Stair doors may be locked"), "Stair doors may be locked")
+        self.assertEqual(edka.quote_core("*Figure legend / notes (as printed):* 1. Air terminal"), "1. Air terminal")
+        self.assertEqual(edka.quote_core("**FIGURE A.3.3.57 Model.** — graphic not reproduced; see raw p.174."), "**FIGURE A.3.3.57 Model.**")
+        self.assertEqual(edka.quote_core("**4.2** The slope shall not exceed 8 %."), "**4.2** The slope shall not exceed 8 %.")
+
+    def test_misquote_behind_a_label_still_caught(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            quiet(_cases.build, tmp / "w")
+            root = tmp / "w"
+            _cases.sub(root, _cases.A, "> 3.1 Ramps. The slope of a ramp shall not exceed 8 %.",
+                       "> **Clause text:** 3.1 Ramps. The slope of a ramp shall not exceed 9 %.")
+            _, r, _ = edka.validate(root)
+            self.assertTrue(r.items.get("E016"))
+            _cases.sub(root, _cases.A, "shall not exceed 9 %.", "shall not exceed 8 %.")
+            _, r, _ = edka.validate(root)
+            self.assertFalse(r.items.get("E016"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

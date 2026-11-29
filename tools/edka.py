@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("edka: PyYAML is required (pip install pyyaml)")
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 
 # =====================================================================================================
 # 1. Vocabulary and findings
@@ -386,7 +386,8 @@ def blockquotes(body):
     for line in body.splitlines() + [""]:
         s = line.strip()
         if s.startswith(">") and s.lstrip("> ").strip():
-            cur.append(s.lstrip(">").strip())
+            # a Markdown bullet at the start of a quoted line ("- (1) …") is formatting, not source text
+            cur.append(re.sub(r"^[-*+]\s+", "", s.lstrip(">").strip()))
         else:
             if cur:
                 paras.append(" ".join(cur)); cur = []
@@ -906,6 +907,20 @@ def is_callout(q, markers):
     return any(first.startswith(m) for m in markers)
 
 
+# Formatting around a quote that is not part of the source text:
+#   a leading bold/italic label ending with a colon ("**Handbook commentary (7.2.1):**", "*Figure legend (as printed):*"),
+#   optionally after one symbol such as 💬; and an editorial tail after a caption ("— graphic not reproduced; see raw p.N").
+QUOTE_LABEL_RE = re.compile(r"^\W{0,3}?\s*(\*{1,2}|_{1,2})[^*_\n]{1,90}?:\s*\1\s*|^\W{0,3}?\s*(\*{1,2}|_{1,2})[^*_\n]{1,90}?\2\s*:\s*")
+CAPTION_TAIL_RE = re.compile(r"\s*[—–-]\s*(graphic|figure|drawing|diagram|image|table)s?\b[^\n]{0,40}?\bnot (reproduced|transcribed)\b.*$", re.I)
+
+
+def quote_core(q):
+    """The part of a blockquote that must match the source: without a leading label and an editorial caption tail."""
+    core = QUOTE_LABEL_RE.sub("", q, count=1)
+    core = CAPTION_TAIL_RE.sub("", core)
+    return core if core.strip() else q
+
+
 def check_verbatim(w, rp, sid, pages, body, r):
     markers = callout_markers(w)
     all_quotes = blockquotes(body)
@@ -927,7 +942,7 @@ def check_verbatim(w, rp, sid, pages, body, r):
         return
     boundary = re.compile(r"[.;:!?](?:\s|$)")
     for q in quotes:
-        frags = [norm_text(f) for f in re.split(r"…|\.\.\.", q)]
+        frags = [norm_text(f) for f in re.split(r"…|\.\.\.", quote_core(q))]
         frags = [f for f in frags if len(f) >= 3]
         if not frags:
             continue
