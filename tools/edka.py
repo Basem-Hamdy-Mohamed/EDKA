@@ -286,6 +286,7 @@ def norm_text(s):
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'")
     s = s.replace("–", "-").replace("—", "-").replace("−", "-")
+    s = s.replace("⁄", "/").replace("•", " ").replace("▪", " ").replace("·", " ")   # ½ -> 1⁄2 -> 1/2; bullets
     s = re.sub(r"[*_`|]", " ", s)
     return re.sub(r"\s+", " ", s).strip().lower()
 

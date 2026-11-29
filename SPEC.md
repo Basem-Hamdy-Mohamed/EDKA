@@ -345,6 +345,12 @@ others.
   page, except on a dated correction line (`🔎 … YYYY-MM-DD …`), which cites the old value on purpose.
 - **PDF text cache.** Each PDF is extracted once and kept in `<root>/.edka-cache` (`cache_dir:` to move it),
   keyed by the file's size and time; add the folder to `.gitignore`.
+- **What a verbatim quote is compared on.** Formatting is not quoted text: a list bullet at the start of a quoted
+  line, a leading bold/italic label ending with a colon (`**Clause text:**`), a caption tail (`— graphic not
+  reproduced …`) and italic parentheticals (`*(p.12)*`, `*(Annex A, explanatory)*`) are dropped before the
+  comparison. Print artefacts are not differences: hyphenation (`con- cealed`), hyphens between letters, `⁄` for
+  `/` (`½`), bullets. When a quote is not found in the default PDF text order, it is tried again in content-stream
+  order (`pdftotext -raw`), which keeps two-column pages apart. A misquote is still caught (E016).
 - **Ellipses in verbatim quotes.** `…` may drop whole sentences. Inside a sentence the quote keeps part of,
   it must not drop a negation (not, no, never, without, except, unless …): E016.
 - **Topic consistency.** A source listed as silent must not appear in a table row (E030); a source used in
