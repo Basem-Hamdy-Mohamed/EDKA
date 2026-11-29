@@ -16,6 +16,8 @@ Copy this file to the root of your wiki and adapt the **Project** section. It te
 4. **Verbatim means verbatim.** On a page with `transcription: verbatim`, text in `>` blockquotes must
    match the raw text exactly. `…` may cut whole sentences, never part of a sentence that changes its meaning
    (a dropped "not" is an error). If you are paraphrasing, do not use a blockquote.
+4b. **Editorial notes on verbatim pages** start with a callout marker (`> [!NOTE] …`, `> 🔎 2026-11-04 …`, `> ⚠️ …`,
+   `> 📝 …`), and a source quote never does. A blank `>` line ends a note.
 4a. **`⟦calc⟧` is only for arithmetic.** Put it on a line that shows the calculation (`3 % + 2 % = 5 %`). It is
    never a way to silence a check; every such line is listed for a human.
 5. **Do not verify your own work.** `status: independent` needs a different agent or person in `by`

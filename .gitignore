@@ -4,3 +4,4 @@ edka-report.json
 build/
 dist/
 *.egg-info/
+.edka-cache/

@@ -333,6 +333,15 @@ others.
   `edka.yaml` adds units. `1,000` is one thousand; `0,5` is one half.
 - **Computed lines.** `⟦calc⟧` exempts one line from source checks only if the line shows its arithmetic
   (`=`, or an operator between numbers); otherwise E032. Every computed line is listed (I002).
+- **Editorial callouts.** On a verbatim page a blockquote is a quote unless its first token is a callout
+  marker: `[!NOTE]`, `[!WARNING]`, `[!IMPORTANT]`, `[!TIP]`, `[!CAUTION]`, `🔎`, `⚠️`, `📝`, or one listed under
+  `callout_markers:` in `edka.yaml` (a word of 2+ letters or a single non-ASCII symbol; punctuation and digits
+  are refused because clauses start with "(a)"). The marker covers its own blockquote paragraph only. Callouts
+  are listed (I004) and counted (`callouts_skipped` vs `quotes_checked`); a page with more callouts than quotes,
+  or a callout over 400 characters, is flagged (W133). Numbers inside callouts are still checked against the raw
+  page, except on a dated correction line (`🔎 … YYYY-MM-DD …`), which cites the old value on purpose.
+- **PDF text cache.** Each PDF is extracted once and kept in `<root>/.edka-cache` (`cache_dir:` to move it),
+  keyed by the file's size and time; add the folder to `.gitignore`.
 - **Ellipses in verbatim quotes.** `…` may drop whole sentences. Inside a sentence the quote keeps part of,
   it must not drop a negation (not, no, never, without, except, unless …): E016.
 - **Topic consistency.** A source listed as silent must not appear in a table row (E030); a source used in

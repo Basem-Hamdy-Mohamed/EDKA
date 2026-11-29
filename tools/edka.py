@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("edka: PyYAML is required (pip install pyyaml)")
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 # =====================================================================================================
 # 1. Vocabulary and findings
@@ -135,6 +135,10 @@ CODES = {
              "Add key, value and unit to the decision."),
     "I002": ("computed line (⟦calc⟧): not checked against sources", "Check the arithmetic by hand."),
     "I003": ("files ignored by edka.yaml ignore:", "Make sure no EDKA page is hidden."),
+    "I004": ("blockquote treated as an editorial callout (starts with a callout marker), not checked as a quote",
+             "Callouts are listed so they stay visible; quoted source text must not start with a marker."),
+    "W133": ("suspicious callouts on a verbatim page (more callouts than quotes, or a callout over 400 characters)",
+             "Check that no source text is hidden in a callout; split long callouts."),
     "W200": ("legacy unstructured field (string instead of mapping)", "Convert to the structured form in SPEC.md."),
     "I001": ("raw file not present (source marked not redistributable); integrity not checked",
              "Pass --raw-root with your licensed copies to check hashes and numbers."),
@@ -432,10 +436,11 @@ class Wiki:
         self.legacy = legacy
         self.raw_root = Path(raw_root).resolve() if raw_root else None
         self.load_errors = []          # (code, path, msg)
-        self._raw_cache, self.raw_errors, self._dircache = {}, [], {}
+        self._raw_cache, self.raw_errors, self._dircache, self._pdf_cache = {}, [], {}, {}
         self.cfg, self.registry, self.sources = {}, [], {}
         self.profiles, self.projects, self.pages = [], [], {}
         self.ignored = []
+        self.stats = collections.Counter()
         self.carried_rows = 0
         self.topic_conflicts = {}
         self.by_stem = collections.defaultdict(list)
@@ -558,33 +563,59 @@ class Wiki:
             else:
                 txt = raw
         elif rp.suffix.lower() == ".pdf":
-            exe = os.environ.get("EDKA_PDFTOTEXT") or shutil.which("pdftotext")
-            if exe:
-                args = [exe, "-enc", "UTF-8"]
-                if pages:
-                    args += ["-f", str(min(pages)), "-l", str(max(pages))]
-                # Some pdftotext builds cannot open non-ASCII paths on Windows: run from the file's folder,
-                # or from a temporary ASCII copy when the file name itself is not ASCII.
-                tmp = None
-                if rp.name.isascii():
-                    cwd, name = str(rp.parent), rp.name
-                else:
-                    tmp = tempfile.mkdtemp(prefix="edka-")
-                    shutil.copy2(rp, Path(tmp) / "src.pdf")
-                    cwd, name = tmp, "src.pdf"
-                try:
-                    res = subprocess.run(args + [name, "-"], capture_output=True, cwd=cwd)
-                finally:
-                    if tmp:
-                        shutil.rmtree(tmp, ignore_errors=True)
-                if res.returncode == 0:
-                    txt = res.stdout.decode("utf-8", errors="replace")
-                else:
-                    self.raw_errors.append(f"{sid}: pdftotext failed ({res.stderr.decode(errors='replace')[:80].strip()})")
+            doc = self.pdf_pages(sid, rp)
+            if doc is not None:
+                txt = "\n".join(doc[n - 1] for n in sorted(pages) if 0 < n <= len(doc)) if pages else "\n".join(doc)
         if txt is not None:
             txt = norm_text(txt) if normalise else re.sub(r"\s+", " ", txt)
         self._raw_cache[key] = txt
         return txt
+
+    def pdf_pages(self, sid, rp):
+        """Text of every page of a PDF, extracted ONCE per file (pdftotext splits pages with a form feed).
+        Kept in memory for this run and on disk in <root>/.edka-cache, keyed by the file's size and time,
+        so later runs skip the extraction. Returns a list of page texts, or None."""
+        st = rp.stat()
+        key = f"{hashlib.sha1(str(rp.resolve()).encode('utf-8')).hexdigest()[:16]}-{st.st_size}-{int(st.st_mtime)}"
+        if key in self._pdf_cache:
+            return self._pdf_cache[key]
+        cache_dir = self.root / self.cfg.get("cache_dir", ".edka-cache")
+        cache_file = cache_dir / f"{key}.txt"
+        text = None
+        if cache_file.is_file():
+            text = cache_file.read_text(encoding="utf-8", errors="replace")
+        else:
+            exe = os.environ.get("EDKA_PDFTOTEXT") or shutil.which("pdftotext")
+            if not exe:
+                self._pdf_cache[key] = None
+                return None
+            # Some pdftotext builds cannot open non-ASCII paths on Windows: run from the file's folder,
+            # or from a temporary ASCII copy when the file name itself is not ASCII.
+            tmp = None
+            if rp.name.isascii():
+                cwd, name = str(rp.parent), rp.name
+            else:
+                tmp = tempfile.mkdtemp(prefix="edka-")
+                shutil.copy2(rp, Path(tmp) / "src.pdf")
+                cwd, name = tmp, "src.pdf"
+            try:
+                res = subprocess.run([exe, "-enc", "UTF-8", name, "-"], capture_output=True, cwd=cwd)
+            finally:
+                if tmp:
+                    shutil.rmtree(tmp, ignore_errors=True)
+            if res.returncode != 0:
+                self.raw_errors.append(f"{sid}: pdftotext failed ({res.stderr.decode(errors='replace')[:80].strip()})")
+                self._pdf_cache[key] = None
+                return None
+            text = res.stdout.decode("utf-8", errors="replace")
+            try:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(text, encoding="utf-8")
+            except OSError:
+                pass                                   # a read-only wiki still works, just slower next time
+        doc = text.split("\f")
+        self._pdf_cache[key] = doc
+        return doc
 
     def page_type(self, p, fm):
         if fm and fm.get("type") is not None:
@@ -728,7 +759,8 @@ PAGE_SCHEMA = {"type": "str", "title": "str", "source": "str", "source_pages": "
                "conflicts": ("listof", CONFLICT_SCHEMA), "derived_from": "strlist", "history": "strlist", "author": "str",
                "image_verified": "strlist"}
 CFG_SCHEMA = {"level": "str", "registry": "str", "profiles": "str", "projects": "str", "raw": "str", "evidence": "str",
-              "ignore": "strlist", "units": "strlist", "excluded_from_topics": "strlist", "edka_version": "str"}
+              "ignore": "strlist", "units": "strlist", "excluded_from_topics": "strlist", "edka_version": "str",
+              "callout_markers": "strlist", "cache_dir": "str"}
 SOURCE_SCHEMA = {"id": "str", "title": "str", "edition": "str", "kind": "str", "raw": "str", "pages": "int",
                  "transcription": "str", "folder": "str", "status": "str", "short": "str_or_strlist", "sha256": "str",
                  "supersedes": "str", "redistributable": "bool", "license_note": "str"}
@@ -822,7 +854,9 @@ def check_source_page(w, p, fm, body, r):
         if raw is not None:
             is_text = w.raw_path(src).suffix.lower() in (".md", ".txt")   # no OCR to blame for a text source
             on_image = numbers_in("\n".join(fm.get("image_verified") or []), w.num_re)   # checked on the page image
-            for n in sorted(numbers_in(body, w.num_re) - numbers_in(raw, w.num_re) - (set() if is_text else on_image)):
+            # A dated correction note (🔎 YYYY-MM-DD …) cites the old, wrong value on purpose: not compared.
+            checked_body = "\n".join(l for l in body.splitlines() if not CORRECTION_RE.search(l))
+            for n in sorted(numbers_in(checked_body, w.num_re) - numbers_in(raw, w.num_re) - (set() if is_text else on_image)):
                 r.add("E031" if is_text else "W116", rp, f"{n} not in raw pages {compress(pages)}")
         for n in PMARK_RE.findall(body):
             if int(n) not in pages:
@@ -842,8 +876,49 @@ def check_calc_lines(w, rp, body, r):
                 r.add("I002", rp, line.strip()[:70])
 
 
+BUILTIN_CALLOUTS = ["[!NOTE]", "[!WARNING]", "[!IMPORTANT]", "[!TIP]", "[!CAUTION]", "🔎", "⚠️", "⚠", "📝"]
+CORRECTION_RE = re.compile(r"🔎[^\n]*\d{4}-\d{2}-\d{2}")
+
+
+def callout_markers(w):
+    """Built-in markers plus valid `callout_markers` from edka.yaml (2+ characters, not only punctuation/digits)."""
+    return BUILTIN_CALLOUTS + valid_markers(w.cfg.get("callout_markers") or [])
+
+
+def valid_markers(items):
+    """Accept a word (2+ characters with a letter) or a single non-ASCII symbol such as ⚡.
+    Reject ASCII punctuation or digits such as "(", ">", "1": those also start real quoted text."""
+    out = []
+    for m in items:
+        m = str(m).strip()
+        if not m:
+            continue
+        if m.isascii():
+            if len(m) >= 2 and re.search(r"[A-Za-z]", m):
+                out.append(m)
+        elif not m.isdigit():
+            out.append(m)
+    return out
+
+
+def is_callout(q, markers):
+    first = q.lstrip()
+    return any(first.startswith(m) for m in markers)
+
+
 def check_verbatim(w, rp, sid, pages, body, r):
-    quotes = blockquotes(body)
+    markers = callout_markers(w)
+    all_quotes = blockquotes(body)
+    callouts = [q for q in all_quotes if is_callout(q, markers)]
+    quotes = [q for q in all_quotes if not is_callout(q, markers)]
+    for c in callouts:
+        r.add("I004", rp, c.strip()[:60])
+        if len(c) > 400:
+            r.add("W133", rp, f"callout of {len(c)} characters (a long callout can hide quoted text): {c.strip()[:50]}")
+    if callouts and len(callouts) > len(quotes):
+        r.add("W133", rp, f"{len(callouts)} callouts vs {len(quotes)} checked quotes on a verbatim page")
+    w.stats["callouts_skipped"] += len(callouts)
+    w.stats["quotes_checked"] += len(quotes)
     if not quotes:
         return
     raw = w.raw_text(sid, pages)
@@ -1634,6 +1709,7 @@ def validate(root, legacy=False, raw_root=None, strict=False):
         check_level(w, r, level)
     if strict:
         r.promoted |= {k for k in r.items if k.startswith("W") and k not in HEURISTIC}
+    stats.update(w.stats)
     stats["pages"] = len(w.pages)
     return w, r, stats
 
@@ -1642,6 +1718,9 @@ def print_report(w, r, stats, maxn, level=None):
     print(f"EDKA {__version__} validate  root={w.root}  mode={'legacy' if w.legacy else 'strict'}  "
           f"level={w.cfg.get('level', '-')}  registry={len(w.sources)} sources  profiles={len(w.profiles)}  "
           f"projects={len(w.projects)}")
+    extra = valid_markers(w.cfg.get("callout_markers") or [])
+    if extra:
+        print("callout markers from edka.yaml:", " ".join(extra))
     print("pages:", stats.get("pages", 0), " ", ", ".join(f"{k}={v}" for k, v in sorted(stats.items()) if k != "pages"))
     for code in sorted(r.items, key=lambda c: (not r.is_error(c), c)):
         items = r.items[code]

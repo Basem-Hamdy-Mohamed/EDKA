@@ -184,6 +184,7 @@ fix it; `--json` adds the fix to every finding, so an agent can act on it.
 | Topics | E009, E010, E012, E015, E018, E030, W101, W105, W107, W108, W119, W120, W122 | a number not on the source page its row links to; silent source without reason or depth; a verdict on a neutral page; withdrawn, superseded or excluded sources (also through rows and `derived_from`) |
 | Profiles | E011, E019, W118 | conflicts no profile resolves; unknown or repeated sources |
 | Projects | E020, E021, E024 | missing decisions; invalid decisions; a decision weaker than the binding or stricter client value |
+| Callouts | I004, W133 | editorial notes inside a verbatim page (`> 🔎 …`, `> [!NOTE] …`) are listed, not checked as quotes; long or numerous ones are flagged |
 | Evidence | E013, E017, E027, W109, W114, W126 | independent claims without verifier, author or report; verifier = author; report does not cover the page |
 | Links | E005, W103, W123 | broken links, orphans, letter-case mismatches that fail on Linux |
 | Computed lines | E032, I002 | `⟦calc⟧` on a line that shows no arithmetic; every computed line is listed for a human check |
