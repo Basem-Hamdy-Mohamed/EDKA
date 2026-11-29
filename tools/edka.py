@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("edka: PyYAML is required (pip install pyyaml)")
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"
 
 # =====================================================================================================
 # 1. Vocabulary and findings
@@ -1328,12 +1328,20 @@ def profile_ids(prof, key):
     return out
 
 
+def entry_rank(e, index):
+    """0-based precedence of a binding/client entry: its explicit `rank` (1 = highest; equal ranks = same
+    level) or else its position in the list."""
+    r = e.get("rank") if isinstance(e, dict) else None
+    return r - 1 if isinstance(r, int) and not isinstance(r, bool) and r >= 1 else index
+
+
 def applicability(prof, sid):
     """('binding', rank) | ('client', rank) | ('reference', None) | ('excluded', None) | ('not-listed', None)"""
     for key in PROFILE_LISTS:
-        ids = profile_ids(prof or {}, key)
-        if sid in ids:
-            return key, (ids.index(sid) if key in ("binding", "client") else None)
+        entries = [e for e in (prof or {}).get(key) or [] if (e.get("source") if isinstance(e, dict) else e)]
+        for i, e in enumerate(entries):
+            if str(e.get("source") if isinstance(e, dict) else e) == sid:
+                return key, (entry_rank(e, i) if key in ("binding", "client") else None)
     return "not-listed", None
 
 
@@ -1354,6 +1362,10 @@ def governing(prof, between):
                      key=lambda x: x[0])
     client = [s for s in between if applicability(prof, s)[0] == "client"]
     if binding:
+        top = [s for k, s in binding if k == binding[0][0]]
+        if len(top) > 1:
+            return None, (f"{' and '.join(top)} are binding at the same level (#{binding[0][0] + 1}): "
+                          "both must be met; record a project decision")
         g = binding[0][1]
         note = f"{g} governs (binding #{binding[0][0] + 1})"
         if client:
@@ -1381,6 +1393,11 @@ def check_profiles(w, r):
                     r.add("E019", w.rel(pp), f"{key}: '{sid}' is withdrawn")
                 elif key == "binding" and st == "superseded":
                     r.add("W131", w.rel(pp), sid)
+        for key in ("binding", "client"):
+            for e in prof.get(key) or []:
+                if isinstance(e, dict) and "rank" in e and not (isinstance(e["rank"], int)
+                                                                and not isinstance(e["rank"], bool) and e["rank"] >= 1):
+                    r.add("E019", w.rel(pp), f"{key}: '{e.get('source')}' rank must be a whole number from 1")
         for sid, n in seen.items():
             if n > 1:
                 r.add("E019", w.rel(pp), f"'{sid}' is listed {n} times")
@@ -1397,6 +1414,15 @@ def requirement(prof, vals):
         return None, None
     req = binding[0] if binding else strictest(client)
     why = f"{req['sid']} {fmt_value(req)}"
+    if binding:
+        top_rank = applicability(prof, req["sid"])[1]
+        tied = [v for v in binding if applicability(prof, v["sid"])[1] == top_rank]
+        if len(tied) > 1:
+            if not comparable(tied):
+                return None, None
+            req = strictest(tied)
+            why = (f"{req['sid']} {fmt_value(req)} (strictest of the sources binding at the same level: "
+                   f"{', '.join(v['sid'] for v in tied)})")
     for c in client:
         if c["base"][1] == req["base"][1] and stricter(c["base"][0], req["base"][0], req["dir"]):
             req, why = c, f"client {c['sid']} {fmt_value(c)} (stricter than the binding value)"
@@ -1868,7 +1894,7 @@ def render_view(w, topic_path, prof, project=None, out_dir=None):
                 binding = sorted((v for v in shown if applicability(prof, v["sid"])[0] == "binding"),
                                  key=lambda v: applicability(prof, v["sid"])[1])
                 if binding:
-                    g = binding[0]
+                    g = req if req is not None and applicability(prof, req["sid"])[0] == "binding" else binding[0]
                     line = f"→ Governs here: **{fmt_value(g)}** ({g['sid']}, binding #{applicability(prof, g['sid'])[1] + 1})"
                     if req is not g:
                         line += f"; {why} applies"

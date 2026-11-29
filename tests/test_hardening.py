@@ -298,3 +298,26 @@ class TestQuoteFormatting(unittest.TestCase):
             self.assertFalse(r.items.get("E016"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestEqualRank(unittest.TestCase):
+    """v0.2.5: profile entries may share a `rank`; sources binding at the same level must all be met."""
+    PROF = {"binding": [{"source": "a", "rank": 1}, {"source": "b", "rank": 1}, {"source": "c"}]}
+
+    def v(self, sid, value):
+        return {"sid": sid, "value": value, "unit": "lx", "dir": "min", "base": edka.base_value(value, "lx")}
+
+    def test_rank_read(self):
+        self.assertEqual(edka.applicability(self.PROF, "b"), ("binding", 0))
+        self.assertEqual(edka.applicability(self.PROF, "c"), ("binding", 2))
+
+    def test_strictest_of_tie_governs(self):
+        req, why = edka.requirement(self.PROF, [self.v("a", 1), self.v("b", 2), self.v("c", 5)])
+        self.assertEqual(req["sid"], "b")
+        self.assertIn("same level", why)
+
+    def test_conflict_between_tied_sources_needs_project_decision(self):
+        g, note = edka.governing(self.PROF, ["a", "b"])
+        self.assertIsNone(g)
+        self.assertIn("same level", note)
+        self.assertEqual(edka.governing(self.PROF, ["a", "c"])[0], "a")

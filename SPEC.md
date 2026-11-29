@@ -229,6 +229,9 @@ One wiki holds several profiles, one per jurisdiction or project type, for examp
   Register each edition as its own source and put the adopted one in `binding`.
 - **Local amendments** are registered as their own sources and listed in `binding` above the code they
   amend, or in `client` for client requirements, which apply where stricter.
+- **Same level:** an entry may carry `rank: N` (1 = highest). Entries with the same rank bind at the same
+  level: for a value the strictest of them applies, and a conflict between them is not resolved by the
+  profile (W118: record a project decision). Entries without `rank` take their position in the list.
 - A source may appear in only one list of a profile, and every listed source except in `excluded` must
   be registered (E019).
 - A source that must never appear on any topic page, whatever the profile, goes in
