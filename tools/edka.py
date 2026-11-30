@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("edka: PyYAML is required (pip install pyyaml)")
 
-__version__ = "0.2.5"
+__version__ = "0.2.6"
 
 # =====================================================================================================
 # 1. Vocabulary and findings
@@ -126,6 +126,10 @@ CODES = {
     "W126": ("verifier name looks like a variant of the author's", "Make sure a different agent or person verified the page."),
     "E032": ("⟦calc⟧ on a line with no calculation", "Use ⟦calc⟧ only on lines that show the arithmetic (=, +, −, ×, ÷)."),
     "E033": ("topic uses a source it does not list in sources_covered", "Add the source to sources_covered with locators and depth."),
+    "E034": ("topic's binding label disagrees with the profile named in edka.yaml topic_profiles",
+             "Correct the label, or the profile: a 'Yes/Binding' row needs a source that profile makes binding."),
+    "W134": ("topic binding label not understood, or the row's source cannot be checked against topic_profiles",
+             "Use Yes / Client / Guidance (or Reference, Informative, Excluded), and link the row to its source page."),
     "W127": ("topic prose may state applicability", "Keep topics neutral; say what each source says, not which one to use."),
     "W129": ("sources give different values for the same key but no conflict lists them",
              "Add a conflict entry naming both sources (or mark the old one under history:)."),
@@ -769,7 +773,7 @@ PAGE_SCHEMA = {"type": "str", "title": "str", "source": "str", "source_pages": "
                "image_verified": "strlist"}
 CFG_SCHEMA = {"level": "str", "registry": "str", "profiles": "str", "projects": "str", "raw": "str", "evidence": "str",
               "ignore": "strlist", "units": "strlist", "excluded_from_topics": "strlist", "edka_version": "str",
-              "callout_markers": "strlist", "cache_dir": "str"}
+              "callout_markers": "strlist", "cache_dir": "str", "topic_profiles": "strlist"}
 SOURCE_SCHEMA = {"id": "str", "title": "str", "edition": "str", "kind": "str", "raw": "str", "pages": "int",
                  "transcription": "str", "folder": "str", "status": "str", "short": "str_or_strlist", "sha256": "str",
                  "supersedes": "str", "redistributable": "bool", "license_note": "str"}
@@ -1124,6 +1128,60 @@ def check_coverage(w, p, fm, body, r):
 VERDICT_HEADERS = {"binding", "binding here", "is binding", "applies", "applies here", "applicable here", "governs",
                    "governs here", "governing", "use", "use here", "use it", "verdict", "answer", "decision",
                    "applies to this project", "required here", "mandatory here"}
+# A wiki whose projects all sit under known profiles may state applicability in its topics (edka.yaml
+# topic_profiles: [..]); every label is then checked against those profiles instead of being forbidden.
+LABEL_BINDING_RE = re.compile(r"^(yes|binding|mandatory|required|sec side|utility side|ملزم|نعم)\b", re.I)
+LABEL_CLIENT_RE = re.compile(r"\b(client|dgcl|عميل)\b", re.I)
+LABEL_REFERENCE_RE = re.compile(r"^(?:(?:no|guidance|reference|informative|info|product|catalogue|example|practice|"
+                                r"company|lesson|proven|mixed|same|not binding|n/a|إرشادي|مرجع)\b|[—–-]+\s*$)", re.I)
+LABEL_EXCLUDED_RE = re.compile(r"\b(excluded|dubai only|uae only|not here)\b", re.I)
+
+
+def topic_profiles(w):
+    names = w.cfg.get("topic_profiles") or []
+    by_name = {prof.get("name", pp.stem): prof for pp, prof in w.profiles}
+    return [by_name[n] for n in names if n in by_name]
+
+
+def label_kind(cell):
+    c = re.sub(r"[*_`]", "", cell).strip()
+    if not c:
+        return None
+    if LABEL_EXCLUDED_RE.search(c):
+        return "excluded"
+    if LABEL_CLIENT_RE.search(c):
+        return "client"
+    if LABEL_BINDING_RE.match(c):
+        return "binding"
+    if LABEL_REFERENCE_RE.match(c):
+        return "reference"
+    return "?"
+
+
+def check_binding_label(w, rp, tprofs, cell, pages, r):
+    """One verdict cell of a topic row against the topic profiles. The label must be true under at least one of
+    them for every source the row links: Yes -> binding, Client -> client, Excluded -> excluded."""
+    kind = label_kind(cell)
+    if kind is None:
+        return
+    if kind == "?":
+        r.add("W134", rp, f"label '{cell.strip()[:30]}' not understood")
+        return
+    sids = sorted({w.fm(t).get("source") for t in pages} - {None})
+    if not sids:
+        if kind != "reference":
+            r.add("W134", rp, f"'{cell.strip()[:30]}' on a row with no source link: cannot be checked")
+        return
+    for sid in sids:
+        found = {applicability(prof, sid)[0] for prof in tprofs}
+        if kind == "binding" and "binding" not in found:
+            r.add("E034", rp, f"'{cell.strip()[:30]}' but {sid} is {'/'.join(sorted(found))} in the topic profiles")
+        elif kind == "client" and "client" not in found:
+            r.add("E034", rp, f"'{cell.strip()[:30]}' but {sid} is {'/'.join(sorted(found))} in the topic profiles")
+        elif kind == "excluded" and "excluded" not in found:
+            r.add("E034", rp, f"'{cell.strip()[:30]}' but {sid} is {'/'.join(sorted(found))} in the topic profiles")
+
+
 APPLICABILITY_ERROR_RE = re.compile(r"\b(under profile|governs here|binding here|applies here|the answer is)\b", re.I)
 APPLICABILITY_PROSE_RE = re.compile(
     r"\b(designers? (?:must|should) (?:use|follow|apply) the|(?:use|follow|apply) the [\w-]+ (?:value|code|standard|guide) and"
@@ -1232,19 +1290,29 @@ def check_topic(w, p, fm, body, r):
             r.add("W130", rp, sid)
     check_calc_lines(w, rp, body, r)
 
-    # neutrality
+    # neutrality -- or, when edka.yaml names topic_profiles, applicability stated in topics and checked against them
     names = w.short_names()
+    tprofs = topic_profiles(w)
+    row_pages_of = {row: pgs for row, pgs in rows}
     for kind, blk in blocks:
         if kind == "table" and is_table(blk):
-            for cell in blk[0].strip().strip("|").split("|"):
-                if re.sub(r"[^a-z ]", "", cell.lower()).strip() in VERDICT_HEADERS:
-                    r.add("E018", rp, f"column '{cell.strip()}'")
+            heads = blk[0].strip().strip("|").split("|")
+            vcols = [i for i, cell in enumerate(heads) if re.sub(r"[^a-z ]", "", cell.lower()).strip() in VERDICT_HEADERS]
+            if not tprofs:
+                for i in vcols:
+                    r.add("E018", rp, f"column '{heads[i].strip()}'")
+                continue
+            for row in blk[2:] if vcols else []:
+                cells = row.strip().strip("|").split("|")
+                for i in vcols:
+                    if i < len(cells):
+                        check_binding_label(w, rp, tprofs, cells[i], row_pages_of.get(row, []), r)
         elif kind == "para" and not blk[0].lstrip().startswith("#"):
             text = SRC_TAG_RE.sub("", "\n".join(blk))
-            m = APPLICABILITY_ERROR_RE.search(text)
+            m = APPLICABILITY_ERROR_RE.search(text) if not tprofs else None
             if m:
                 r.add("E018", rp, f'"{m.group(0)}" in: {blk[0].strip()[:50]}')
-            else:
+            elif not tprofs:
                 m = APPLICABILITY_PROSE_RE.search(text)
                 if m:
                     r.add("W127", rp, f'"{m.group(0)}" in: {blk[0].strip()[:50]}')
@@ -1407,6 +1475,9 @@ def governing(prof, between):
 
 def check_profiles(w, r):
     names = collections.Counter(prof.get("name", pp.stem) for pp, prof in w.profiles)
+    for n in w.cfg.get("topic_profiles") or []:
+        if n not in names:
+            r.add("E019", "edka.yaml", f"topic_profiles: no profile named '{n}'")
     for n, c in names.items():
         if c > 1:
             r.add("E019", "profiles/", f"profile name '{n}' used by {c} files")

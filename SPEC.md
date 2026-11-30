@@ -64,6 +64,14 @@ Rules for the boundaries between layers:
    So topic pages are **neutral**: they say what each source says, with no "binding" column and no
    answer for one jurisdiction (the validator rejects both, E018). Profiles are the **only** place where
    precedence lives, and `edka.py view <topic> --profile <name>` renders a topic for one profile.
+   **Exception, single-jurisdiction wikis:** when every project the wiki serves sits under known profiles,
+   `edka.yaml` may name them (`topic_profiles: [saudi-building, saudi-dgcl-project]`). Topics may then carry a
+   binding column and per-jurisdiction answers, and each label is checked against those profiles instead
+   of being rejected: `Yes`/`Binding` needs a source that a listed profile makes binding, `Client`/`DGCL` a
+   client source, `Excluded`/`Dubai only` an excluded one (E034); `Guidance`/`Reference`/`Informative` is
+   always allowed (an informative part of a binding code); a label the validator cannot read, or a
+   Yes/Client row with no source link, is W134. The profiles stay the source of truth: change a profile
+   and every topic label that no longer matches is reported.
 4. A glossary is **optional**. Definitions stay in the source that gives them. A glossary entry may
    only point to them.
 

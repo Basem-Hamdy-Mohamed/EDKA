@@ -340,3 +340,41 @@ class TestPrintArtefacts(unittest.TestCase):
 class TestCodeSpanLinks(unittest.TestCase):
     def test_link_in_inline_code_is_ignored(self):
         self.assertEqual(edka.WIKILINK_RE.findall(edka.INLINE_CODE_RE.sub("", "see `[[Clash Test]]` and [[real]]")), ["real"])
+
+
+class TestTopicProfiles(unittest.TestCase):
+    """v0.2.6: topics may state applicability when edka.yaml names topic_profiles; labels are checked."""
+    PROFS = [{"name": "sa", "binding": ["code"], "client": ["dg"], "reference": ["guide"], "excluded": ["dubai"]}]
+
+    class W:
+        def __init__(self, src):
+            self.src = src
+
+        def fm(self, t):
+            return {"source": self.src[t]}
+
+    class R:
+        def __init__(self):
+            self.items = []
+
+        def add(self, code, *a):
+            self.items.append(code)
+
+    def run_label(self, cell, sid):
+        r = self.R()
+        edka.check_binding_label(self.W({"p": sid}), "t.md", self.PROFS, cell, ["p"], r)
+        return r.items
+
+    def test_labels(self):
+        self.assertEqual(edka.label_kind("**Yes** (SEC side)"), "binding")
+        self.assertEqual(edka.label_kind("Client (DGCL)"), "client")
+        self.assertEqual(edka.label_kind("Guidance"), "reference")
+        self.assertEqual(edka.label_kind("Dubai only"), "excluded")
+
+    def test_checks(self):
+        self.assertEqual(self.run_label("Yes", "code"), [])
+        self.assertEqual(self.run_label("Yes", "guide"), ["E034"])
+        self.assertEqual(self.run_label("DGCL only", "dg"), [])
+        self.assertEqual(self.run_label("Client", "code"), ["E034"])
+        self.assertEqual(self.run_label("Guidance", "code"), [])      # an informative part of a binding code
+        self.assertEqual(self.run_label("perhaps", "code"), ["W134"])
