@@ -340,7 +340,7 @@ others.
 - **Types.** Every YAML field is checked for its type before any check reads it (registry, profiles,
   projects, `edka.yaml`, page frontmatter). A wrong type is reported and the field dropped.
 - **Units.** Numbers are recognised with a unit: built-in electrical, lighting, length, time, mass and
-  pressure units, compound units (`W/m²`), hyphenated forms (`90-minute`) and `per cent`. `units: [..]` in
+  pressure units, compound units (`W/m²`), hyphenated forms (`90-minute`) and `per cent`. `60 000` (SI space as thousands separator) is sixty thousand. `units: [..]` in
   `edka.yaml` adds units. `1,000` is one thousand; `0,5` is one half.
 - **Computed lines.** `⟦calc⟧` exempts one line from source checks only if the line shows its arithmetic
   (`=`, or an operator between numbers); otherwise E032. Every computed line is listed (I002).
@@ -356,7 +356,8 @@ others.
 - **Internal sources.** `kind: internal` registers company, client or project knowledge (a checklist, a comment
   library, review findings). It is never binding and is not listed in profiles. `live: true` marks a file that keeps
   changing: it gets no frozen hash. A topic row that links the internal file (`[CLI-F38](../path/library.md)`) has its
-  numbers checked against that file, and the page's prose may use them too.
+  numbers checked against that file, and the page's prose may use them too. A table whose header cell links an internal file covers all its rows; such rows may also use the
+  numbers of the page's `derived_from` pages.
 - **Topic numbers on the raw page.** When a topic table has a physical-page column (`Phys. p.`, `Page`) and a number
   is missing from the linked wiki page but printed on that raw page (±1), the topic is right and the source page is
   incomplete: W135 instead of E015.

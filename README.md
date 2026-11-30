@@ -243,7 +243,7 @@ They were fixed in 86 files, each backed up first. That is why the validator exi
 
 ## Status
 
-v0.2.7, experimental. Breaking changes are possible until v1.0. See the [roadmap](ROADMAP.md).
+v0.2.8, experimental. Breaking changes are possible until v1.0. See the [roadmap](ROADMAP.md).
 
 ## Acknowledgements
 
