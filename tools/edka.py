@@ -714,7 +714,17 @@ def _type_ok(val, kind):
                 if not ok:
                     return False, None
                 ok2, sc = _type_ok(x.get("scope", ""), "str")
-                out.append({"source": sid, "scope": sc if ok2 else ""})
+                e = {"source": sid, "scope": sc if ok2 else ""}
+                rk = x.get("rank")
+                if isinstance(rk, int) and not isinstance(rk, bool):
+                    e["rank"] = rk
+                elif rk is not None:
+                    e["rank"] = "invalid"                # reported by check_profiles (E019)
+                for k in ("binding_edition", "cited_by"):
+                    if x.get(k) is not None:
+                        okk, vv = _type_ok(x.get(k), "str")
+                        e[k] = vv if okk else str(x.get(k))
+                out.append(e)
             else:
                 ok, sid = _type_ok(x, "str")
                 if not ok:
@@ -1137,16 +1147,41 @@ LABEL_REFERENCE_RE = re.compile(r"^(?:(?:no|guidance|reference|informative|info|
 LABEL_EXCLUDED_RE = re.compile(r"\b(excluded|dubai only|uae only|not here)\b", re.I)
 
 
+def source_of_name(names, cell):
+    """Registry id named by a table's Source cell ('SBC 401', 'NFPA 110:2019', 'DPS (SEC)'), else None."""
+    c = re.sub(r"[*_`]", "", cell).strip().lower()
+    c = re.sub(r"\s*\(.*?\)\s*", " ", c).strip()
+    if c in names:
+        return names[c]
+    for n, sid in sorted(names.items(), key=lambda x: -len(x[0])):
+        if len(n) > 2 and re.match(re.escape(n) + r"(?![\w-])", c):
+            return sid
+    return None
+
+
 def topic_profiles(w):
     names = w.cfg.get("topic_profiles") or []
     by_name = {prof.get("name", pp.stem): prof for pp, prof in w.profiles}
     return [by_name[n] for n in names if n in by_name]
 
 
+EDITION_LABEL_RE = re.compile(r"\b(\d{4}|latest) edition\b", re.I)
+
+
+def binding_edition(prof, sid):
+    """The edition a profile says is binding for a source it lists as reference ('2013', 'latest'), else None."""
+    for e in prof.get("reference") or []:
+        if isinstance(e, dict) and e.get("source") == sid and e.get("binding_edition") is not None:
+            return str(e["binding_edition"]).strip().lower()
+    return None
+
+
 def label_kind(cell):
     c = re.sub(r"[*_`]", "", cell).strip()
     if not c:
         return None
+    if LABEL_BINDING_RE.match(c) and EDITION_LABEL_RE.search(c):
+        return "binding-edition"
     if LABEL_EXCLUDED_RE.search(c):
         return "excluded"
     if LABEL_CLIENT_RE.search(c):
@@ -1174,7 +1209,11 @@ def check_binding_label(w, rp, tprofs, cell, pages, r):
         return
     for sid in sids:
         found = {applicability(prof, sid)[0] for prof in tprofs}
-        if kind == "binding" and "binding" not in found:
+        if kind == "binding-edition":
+            ed = EDITION_LABEL_RE.search(re.sub(r"[*_`]", "", cell)).group(1).lower()
+            if not any(binding_edition(prof, sid) == ed for prof in tprofs):
+                r.add("E034", rp, f"'{cell.strip()[:40]}' but no topic profile says the {ed} edition of {sid} is binding")
+        elif kind == "binding" and "binding" not in found:
             r.add("E034", rp, f"'{cell.strip()[:30]}' but {sid} is {'/'.join(sorted(found))} in the topic profiles")
         elif kind == "client" and "client" not in found:
             r.add("E034", rp, f"'{cell.strip()[:30]}' but {sid} is {'/'.join(sorted(found))} in the topic profiles")
@@ -1302,11 +1341,18 @@ def check_topic(w, p, fm, body, r):
                 for i in vcols:
                     r.add("E018", rp, f"column '{heads[i].strip()}'")
                 continue
+            scol = next((i for i, c in enumerate(heads) if c.strip().lower() == "source"), None)
             for row in blk[2:] if vcols else []:
                 cells = row.strip().strip("|").split("|")
+                pgs = row_pages_of.get(row, [])
+                if scol is not None and scol < len(cells):
+                    # the label is about the row's own source; other links in the row are cross-references
+                    own = source_of_name(names, cells[scol])
+                    if own:
+                        pgs = [t for t in pgs if w.fm(t).get("source") == own] or pgs
                 for i in vcols:
                     if i < len(cells):
-                        check_binding_label(w, rp, tprofs, cells[i], row_pages_of.get(row, []), r)
+                        check_binding_label(w, rp, tprofs, cells[i], pgs, r)
         elif kind == "para" and not blk[0].lstrip().startswith("#"):
             text = SRC_TAG_RE.sub("", "\n".join(blk))
             m = APPLICABILITY_ERROR_RE.search(text) if not tprofs else None

@@ -378,3 +378,31 @@ class TestTopicProfiles(unittest.TestCase):
         self.assertEqual(self.run_label("Client", "code"), ["E034"])
         self.assertEqual(self.run_label("Guidance", "code"), [])      # an informative part of a binding code
         self.assertEqual(self.run_label("perhaps", "code"), ["W134"])
+
+
+class TestBindingEdition(unittest.TestCase):
+    """v0.2.6: a cited edition that the wiki does not hold is recorded as binding_edition on a reference entry."""
+    PROFS = [{"name": "sa", "binding": ["code"], "reference": [{"source": "std-2019", "binding_edition": 2013}, "guide"]}]
+
+    def run_label(self, cell, sid):
+        r = TestTopicProfiles.R()
+        edka.check_binding_label(TestTopicProfiles.W({"p": sid}), "t.md", self.PROFS, cell, ["p"], r)
+        return r.items
+
+    def test_edition(self):
+        self.assertEqual(edka.label_kind("binding (2013 edition via SBC 801 604.1.2); wiki holds 2019"), "binding-edition")
+        self.assertEqual(self.run_label("binding (2013 edition via SBC 801 604.1.2); wiki holds 2019", "std-2019"), [])
+        self.assertEqual(self.run_label("binding (2016 edition via X)", "std-2019"), ["E034"])
+        self.assertEqual(self.run_label("binding (2013 edition via X)", "guide"), ["E034"])
+
+
+class TestProfileEntryFields(unittest.TestCase):
+    """Regression: rank / binding_edition / cited_by must survive loading (the sanitizer dropped them)."""
+
+    def test_kept(self):
+        errs = []
+        data = {"name": "p", "binding": [{"source": "a", "rank": 1, "scope": "x"}],
+                "reference": [{"source": "b", "binding_edition": 2013, "cited_by": "c 1.2"}]}
+        edka.sanitize(data, edka.PROFILE_SCHEMA, "p.yaml", "E019", errs)
+        self.assertEqual(data["binding"][0]["rank"], 1)
+        self.assertEqual(edka.binding_edition(data, "b"), "2013")
