@@ -210,7 +210,7 @@ BASE_UNITS = ["%", "percent", "per cent", "lx", "lux", "cd", "lm", "ft-candles",
               "km", "mm²", "mm2", "mm", "cm", "m²", "m2", "m³", "m3", "metres", "meters", "metre", "meter", "m",
               "ms", "seconds", "second", "sec", "s", "minutes", "minute", "mins", "min", "hours", "hour", "hrs", "h",
               "kg", "kN", "N", "MPa", "kPa", "Pa", "bar"]
-NUM_PART = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
+NUM_PART = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:[    ]\d{3})+(?![\d,.])(?:\.\d+)?|\d+(?:[.,]\d+)?"   # 60 000 = SI thousands
 
 
 HYPHEN_UNITS = ["minutes", "minute", "mins", "hours", "hour", "hrs", "seconds", "second", "metres", "meters",
@@ -243,7 +243,7 @@ def norm_unit(u):
 
 
 def parse_number(v):
-    v = v.replace(" ", "")
+    v = re.sub(r"[    ]", "", v)
     if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", v):     # 1,000 or 12,500.5: thousands separators
         return float(v.replace(",", ""))
     return float(v.replace(",", "."))                          # 0,5 or 1.5: decimal

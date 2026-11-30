@@ -423,3 +423,11 @@ class TestInternalAndEvidence(unittest.TestCase):
         edka.add_e015(w, r, "topics/a.md", "10 s", "m")
         edka.add_e015(w, r, "topics/a.md", "20 s", "m")
         self.assertEqual(r.items, ["I005", "E015"])
+
+
+class TestSpaceThousands(unittest.TestCase):
+    def test_si_thousands(self):
+        n = edka.numbers_in("rated life 60 000 hours; 1 000 kVA; 230/400 V")
+        self.assertIn("60000 h", n)
+        self.assertIn("1000 kVA", n)
+        self.assertNotIn("0 h", n)
