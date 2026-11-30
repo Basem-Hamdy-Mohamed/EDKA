@@ -81,7 +81,7 @@ Rules for the boundaries between layers:
 - id: dec-2024                 # readable slug, edition included; never SOURCE_001
   title: Demo Electrical Code
   edition: "2024"
-  kind: normative              # normative | guidance | client-requirement | catalogue | other
+  kind: normative              # normative | guidance | client-requirement | catalogue | internal | other
   raw: raw/dec-2024.md         # path under the raw layer
   sha256: 3f1c...              # written by `edka.py hash`; checked by `edka.py validate`
   pages: 6                     # physical page count (needed for coverage)
@@ -353,6 +353,16 @@ others.
   page, except on a dated correction line (`🔎 … YYYY-MM-DD …`), which cites the old value on purpose.
 - **PDF text cache.** Each PDF is extracted once and kept in `<root>/.edka-cache` (`cache_dir:` to move it),
   keyed by the file's size and time; add the folder to `.gitignore`.
+- **Internal sources.** `kind: internal` registers company, client or project knowledge (a checklist, a comment
+  library, review findings). It is never binding and is not listed in profiles. `live: true` marks a file that keeps
+  changing: it gets no frozen hash. A topic row that links the internal file (`[CLI-F38](../path/library.md)`) has its
+  numbers checked against that file, and the page's prose may use them too.
+- **Topic numbers on the raw page.** When a topic table has a physical-page column (`Phys. p.`, `Page`) and a number
+  is missing from the linked wiki page but printed on that raw page (±1), the topic is right and the source page is
+  incomplete: W135 instead of E015.
+- **Accepted numbers (evidence).** `accepted_numbers: evidence/accepted-numbers.yaml` in `edka.yaml` lists topic numbers
+  an independent reviewer confirmed on the page image where the text layer cannot show them
+  (`{topic, number, verdict, ref}`); they are reported as I005, not E015. Remove an entry when its row changes.
 - **What a verbatim quote is compared on.** Formatting is not quoted text: a list bullet at the start of a quoted
   line, a leading bold/italic label ending with a colon (`**Clause text:**`), a caption tail (`— graphic not
   reproduced …`) and italic parentheticals (`*(p.12)*`, `*(Annex A, explanatory)*`) are dropped before the

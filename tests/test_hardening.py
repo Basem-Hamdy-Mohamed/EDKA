@@ -406,3 +406,20 @@ class TestProfileEntryFields(unittest.TestCase):
         edka.sanitize(data, edka.PROFILE_SCHEMA, "p.yaml", "E019", errs)
         self.assertEqual(data["binding"][0]["rank"], 1)
         self.assertEqual(edka.binding_edition(data, "b"), "2013")
+
+
+class TestInternalAndEvidence(unittest.TestCase):
+    """v0.2.7: internal kind, accepted numbers."""
+
+    def test_internal_kind_listed(self):
+        self.assertIn("internal", edka.KINDS)
+
+    def test_accepted_numbers_routes_to_info(self):
+        class W:
+            cfg, root, load_errors = {}, Path("."), []
+        w = W()
+        w._accepted = {("topics/a.md", "10 s"): "rep.json"}
+        r = TestTopicProfiles.R()
+        edka.add_e015(w, r, "topics/a.md", "10 s", "m")
+        edka.add_e015(w, r, "topics/a.md", "20 s", "m")
+        self.assertEqual(r.items, ["I005", "E015"])

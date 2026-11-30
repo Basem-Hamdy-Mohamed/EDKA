@@ -35,7 +35,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("edka: PyYAML is required (pip install pyyaml)")
 
-__version__ = "0.2.6"
+__version__ = "0.2.7"
 
 # =====================================================================================================
 # 1. Vocabulary and findings
@@ -45,7 +45,9 @@ DEPTHS = ["raw", "wiki", "index", "not-opened"]
 CONFLICT_STATUS = ["open", "resolved-by-profile", "resolved-by-project", "accepted-difference"]
 TREATMENTS = ["transcribed", "summarised", "not-ingested", "no-relevant-content", "pending"]
 CARRIED = ("transcribed", "summarised")
-KINDS = ["normative", "guidance", "client-requirement", "catalogue", "other"]
+KINDS = ["normative", "guidance", "client-requirement", "catalogue", "internal", "other"]
+# internal = company / client / project knowledge (checklists, comment libraries, lessons). Never binding; a topic row
+# that links the internal file has its numbers checked against that file.
 PAGE_TYPES = ["source-page", "topic", "coverage", "note", "index"]
 TRANSCRIPTION = ["verbatim", "paraphrase"]
 LEVELS = ["core", "coverage", "synthesis", "governed"]
@@ -128,6 +130,8 @@ CODES = {
     "E033": ("topic uses a source it does not list in sources_covered", "Add the source to sources_covered with locators and depth."),
     "E034": ("topic's binding label disagrees with the profile named in edka.yaml topic_profiles",
              "Correct the label, or the profile: a 'Yes/Binding' row needs a source that profile makes binding."),
+    "W135": ("topic number is printed on the row's raw page but missing from the linked wiki source page",
+             "The topic is right; add the value (verbatim, with ⟦p.N⟧) to the source page so it carries it too."),
     "W134": ("topic binding label not understood, or the row's source cannot be checked against topic_profiles",
              "Use Yes / Client / Guidance (or Reference, Informative, Excluded), and link the row to its source page."),
     "W127": ("topic prose may state applicability", "Keep topics neutral; say what each source says, not which one to use."),
@@ -139,6 +143,8 @@ CODES = {
              "Add key, value and unit to the decision."),
     "I002": ("computed line (⟦calc⟧): not checked against sources", "Check the arithmetic by hand."),
     "I003": ("files ignored by edka.yaml ignore:", "Make sure no EDKA page is hidden."),
+    "I005": ("topic number accepted on recorded evidence (edka.yaml accepted_numbers), not machine-checked",
+             "Keep the evidence file current; remove an entry when the row changes."),
     "I004": ("blockquote treated as an editorial callout (starts with a callout marker), not checked as a quote",
              "Callouts are listed so they stay visible; quoted source text must not start with a marker."),
     "W133": ("suspicious callouts on a verbatim page (more callouts than quotes, or a callout over 400 characters)",
@@ -563,7 +569,7 @@ class Wiki:
         if key in self._raw_cache:
             return self._raw_cache[key]
         txt = None
-        if rp.suffix.lower() in (".md", ".txt"):
+        if rp.suffix.lower() in (".md", ".txt", ".json", ".csv", ".yaml", ".yml"):
             raw = read_text(rp)
             parts = PAGE_SPLIT_RE.split(raw)
             if pages and len(parts) > 1:
@@ -783,10 +789,10 @@ PAGE_SCHEMA = {"type": "str", "title": "str", "source": "str", "source_pages": "
                "image_verified": "strlist"}
 CFG_SCHEMA = {"level": "str", "registry": "str", "profiles": "str", "projects": "str", "raw": "str", "evidence": "str",
               "ignore": "strlist", "units": "strlist", "excluded_from_topics": "strlist", "edka_version": "str",
-              "callout_markers": "strlist", "cache_dir": "str", "topic_profiles": "strlist"}
+              "callout_markers": "strlist", "cache_dir": "str", "topic_profiles": "strlist", "accepted_numbers": "str"}
 SOURCE_SCHEMA = {"id": "str", "title": "str", "edition": "str", "kind": "str", "raw": "str", "pages": "int",
                  "transcription": "str", "folder": "str", "status": "str", "short": "str_or_strlist", "sha256": "str",
-                 "supersedes": "str", "redistributable": "bool", "license_note": "str"}
+                 "supersedes": "str", "redistributable": "bool", "license_note": "str", "live": "bool"}
 PROFILE_SCHEMA = {"name": "str", "applies_to": "str", "binding": "entries", "client": "entries",
                   "reference": "entries", "excluded": "entries"}
 DECISION_SCHEMA = {"id": "str", "topic": "str", "conflict": "str", "question": "str", "key": "str", "value": "num",
@@ -824,6 +830,8 @@ def check_registry(w, r, level):
             r.add("I001", "sources.yaml", f"{sid}: {s.get('raw')} (pass --raw-root to check a local copy)")
         elif not s.get("raw") or not raw.exists():
             r.add("E006", "sources.yaml", f"{sid}: {s.get('raw')}")
+        elif s.get("live") is True:
+            pass                                       # a living internal file (live: true): no frozen hash
         elif not s.get("sha256"):
             r.add("W106", "sources.yaml", sid)
         elif sha256(raw) != s["sha256"]:
@@ -1154,7 +1162,7 @@ def source_of_name(names, cell):
     if c in names:
         return names[c]
     for n, sid in sorted(names.items(), key=lambda x: -len(x[0])):
-        if len(n) > 2 and re.match(re.escape(n) + r"(?![\w-])", c):
+        if len(n) > 2 and re.match(re.escape(n) + r"(?!\w)", c):     # "sbc 801" names "sbc 801-cr-18"
             return sid
     return None
 
@@ -1247,6 +1255,90 @@ def row_pages(w, topic, row, r=None, rp=None):
     return [t for t in dict.fromkeys(out) if w.fm(t).get("source")]
 
 
+def accepted_numbers(w):
+    """(topic path, 'value unit') -> evidence ref, from the YAML list named by edka.yaml accepted_numbers.
+    Each entry: {topic, number, verdict, ref}. For values a reviewer confirmed on the page image where the text
+    layer cannot show them (scanned tables, drawings)."""
+    if not hasattr(w, "_accepted"):
+        w._accepted = {}
+        name = w.cfg.get("accepted_numbers")
+        if name:
+            f = w.root / str(name)
+            try:
+                data = yaml.safe_load(f.read_text(encoding="utf-8")) or []
+            except (OSError, yaml.YAMLError) as e:
+                w.load_errors.append(("E001", str(name), f"accepted_numbers: {e}"[:120]))
+                data = []
+            for e in data if isinstance(data, list) else []:
+                if isinstance(e, dict) and e.get("topic") and e.get("number") is not None and e.get("ref"):
+                    w._accepted[(norm_rel(e["topic"]), str(e["number"]))] = str(e["ref"])
+    return w._accepted
+
+
+def add_e015(w, r, rp, n, msg):
+    ref = accepted_numbers(w).get((norm_rel(rp), n))
+    if ref:
+        r.add("I005", rp, f"{n} (evidence: {ref})")
+    else:
+        r.add("E015", rp, msg)
+
+
+ANYLINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
+
+
+def row_internal_sources(w, topic, row):
+    """Registered internal sources whose raw file a topic row links (company checklist, client library, ...)."""
+    if not hasattr(w, "_internal_raw"):
+        w._internal_raw = {}
+        for sid, s in w.sources.items():
+            if s.get("kind") == "internal":
+                try:
+                    w._internal_raw[w.raw_path(s).resolve()] = sid
+                except OSError:
+                    pass
+    out = []
+    for l in ANYLINK_RE.findall(row):
+        if re.match(r"^[a-z]+:", l):
+            continue
+        try:
+            t = (topic.parent / l).resolve()
+        except OSError:
+            continue
+        sid = w._internal_raw.get(t)
+        if sid and sid not in out:
+            out.append(sid)
+    return out
+
+
+def row_pages_cited(row, page_cols):
+    """Physical pages a topic row cites in its page column ('126 (printed 10-5)', '363 · 370', '51-52')."""
+    pc = page_cols.get(row)
+    cells = row.strip().strip("|").split("|")
+    if pc is None or pc >= len(cells):
+        return []
+    c = re.sub(r"printed\s+[\d\-–]+", " ", cells[pc], flags=re.I)
+    out = set()
+    for a, b in re.findall(r"(\d+)(?:\s*[-–]\s*(\d+))?", c):
+        a, b = int(a), int(b or a)
+        if a <= b <= a + 30 and b <= MAX_PAGES:
+            out.update(range(a, b + 1))
+    return sorted(out)
+
+
+def row_raw_numbers(w, row, pages, page_cols):
+    """Numbers printed on the raw pages (±1) a topic row cites, for the sources of the pages it links."""
+    cited = row_pages_cited(row, page_cols)
+    if not cited:
+        return set()
+    near = set(cited) | {n + 1 for n in cited} | {n - 1 for n in cited if n > 1}
+    out = set()
+    for sid in {w.fm(t).get("source") for t in pages} - {None}:
+        t = w.raw_text(sid, near, normalise=False)
+        if t:
+            out |= numbers_in(t, w.num_re)
+    return out
+
+
 def row_sources(w, topic, row):
     return list(dict.fromkeys(w.fm(t).get("source") for t in row_pages(w, topic, row)))
 
@@ -1296,10 +1388,15 @@ def check_topic(w, p, fm, body, r):
             derived.append(dp)
     blocks = body_blocks(body.splitlines())
     rows = []                                    # (row text, [source pages])
+    page_cols = {}                               # row text -> index of its physical-page column, if the table has one
     for kind, blk in blocks:
         if kind == "table" and is_table(blk):
+            hc = [c.strip().lower() for c in blk[0].strip().strip("|").split("|")]
+            pc = next((i for i, c in enumerate(hc) if re.match(r"^(phys|physical|page|pdf p)", c)), None)
             for row in blk[2:]:
                 rows.append((row, row_pages(w, p, row, r, rp)))
+                if pc is not None:
+                    page_cols[row] = pc
     used = set(source_ids(cov)) | {w.fm(d).get("source") for d in derived} | {w.fm(t).get("source") for _, ts in rows for t in ts}
     used.discard(None)
     for sid in sorted(used):
@@ -1348,6 +1445,8 @@ def check_topic(w, p, fm, body, r):
                 if scol is not None and scol < len(cells):
                     # the label is about the row's own source; other links in the row are cross-references
                     own = source_of_name(names, cells[scol])
+                    if own and (w.sources.get(own) or {}).get("kind") == "internal":
+                        continue                  # internal knowledge is never binding: its label is not checked
                     if own:
                         pgs = [t for t in pgs if w.fm(t).get("source") == own] or pgs
                 for i in vcols:
@@ -1370,24 +1469,39 @@ def check_topic(w, p, fm, body, r):
 
     # attribution of numbers: each row against the pages it links; prose and frontmatter against all derived pages
     union = set().union(*(numbers_in(w.pages[d]["body"], w.num_re) for d in derived)) if derived else set()
+    # internal sources the page's rows link (company / client / project files) also back its prose
+    page_internal = {s for row, _ in rows for s in row_internal_sources(w, p, row)}
+    for s in page_internal:
+        union |= numbers_in(w.raw_text(s, None, normalise=False) or "", w.num_re)
     for row, pages in rows:
         nums = numbers_in(row, w.num_re)
+        isrc = row_internal_sources(w, p, row) if not pages else []
+        if isrc:                          # an internal source (company / client / project file) carries the row
+            known = set().union(*(numbers_in(w.raw_text(s, None, normalise=False) or "", w.num_re) for s in isrc))
+            for n in sorted(nums - known):
+                add_e015(w, r, rp, n, f"{n} not in the internal source {', '.join(isrc)}: {row.strip()[:50]}")
+            continue
         if not pages:
             if nums:                      # a row that reports values must say whose values they are
                 r.add("W119", rp, row.strip()[:60])
             for n in sorted(nums - union):
-                r.add("E015", rp, f"{n} (row has no source link and no derived page states it)")
+                add_e015(w, r, rp, n, f"{n} (row has no source link and no derived page states it)")
             continue
         known = set().union(*(numbers_in(w.pages[t]["body"], w.num_re) for t in pages))
-        for n in sorted(nums - known):
+        missing = sorted(nums - known)
+        rawnums = row_raw_numbers(w, row, pages, page_cols) if missing else set()
+        for n in missing:
             srcs = ", ".join(sorted({w.fm(t).get('source') for t in pages}))
-            r.add("E015", rp, f"{n} not on the linked page of {srcs}: {row.strip()[:50]}")
+            if n in rawnums:   # printed on the row's raw page: the topic is right, the source page lacks the value
+                r.add("W135", rp, f"{n} is on raw p.{row_pages_cited(row, page_cols)[:3]} of {srcs} but not on the linked wiki page: {row.strip()[:40]}")
+            else:
+                add_e015(w, r, rp, n, f"{n} not on the linked page of {srcs}: {row.strip()[:50]}")
     prose = "\n".join("\n".join(blk) for kind, blk in blocks if kind == "para")
     for n in sorted(numbers_in(prose, w.num_re) - union):
-        r.add("E015", rp, f"{n} in prose, not on any derived_from page")
+        add_e015(w, r, rp, n, f"{n} in prose, not on any derived_from page")
     fm_text = "\n".join(str(c.get("summary", "")) for c in fm.get("conflicts") or [] if isinstance(c, dict))
     for n in sorted(numbers_in(fm_text, w.num_re) - union):
-        r.add("E015", rp, f"{n} in a conflict summary, not on any derived_from page")
+        add_e015(w, r, rp, n, f"{n} in a conflict summary, not on any derived_from page")
 
     # staleness
     tdate = valid_date(fm.get("updated"))
