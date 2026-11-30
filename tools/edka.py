@@ -455,6 +455,7 @@ class Wiki:
         self.ignored = []
         self.stats = collections.Counter()
         self.carried_rows = 0
+        self._header_internal = {}       # (topic, row) -> internal sources linked by the table header
         self.topic_conflicts = {}
         self.by_stem = collections.defaultdict(list)
         if not self.root.is_dir():
@@ -1393,8 +1394,11 @@ def check_topic(w, p, fm, body, r):
         if kind == "table" and is_table(blk):
             hc = [c.strip().lower() for c in blk[0].strip().strip("|").split("|")]
             pc = next((i for i, c in enumerate(hc) if re.match(r"^(phys|physical|page|pdf p)", c)), None)
+            head_int = row_internal_sources(w, p, blk[0])   # a header that links an internal file covers its rows
             for row in blk[2:]:
                 rows.append((row, row_pages(w, p, row, r, rp)))
+                if head_int:
+                    w._header_internal[(rp, row)] = head_int
                 if pc is not None:
                     page_cols[row] = pc
     used = set(source_ids(cov)) | {w.fm(d).get("source") for d in derived} | {w.fm(t).get("source") for _, ts in rows for t in ts}
@@ -1471,13 +1475,14 @@ def check_topic(w, p, fm, body, r):
     union = set().union(*(numbers_in(w.pages[d]["body"], w.num_re) for d in derived)) if derived else set()
     # internal sources the page's rows link (company / client / project files) also back its prose
     page_internal = {s for row, _ in rows for s in row_internal_sources(w, p, row)}
+    page_internal |= {s for row, _ in rows for s in w._header_internal.get((rp, row), [])}
     for s in page_internal:
         union |= numbers_in(w.raw_text(s, None, normalise=False) or "", w.num_re)
     for row, pages in rows:
         nums = numbers_in(row, w.num_re)
-        isrc = row_internal_sources(w, p, row) if not pages else []
+        isrc = (row_internal_sources(w, p, row) or w._header_internal.get((rp, row), [])) if not pages else []
         if isrc:                          # an internal source (company / client / project file) carries the row
-            known = set().union(*(numbers_in(w.raw_text(s, None, normalise=False) or "", w.num_re) for s in isrc))
+            known = union | set().union(*(numbers_in(w.raw_text(s, None, normalise=False) or "", w.num_re) for s in isrc))
             for n in sorted(nums - known):
                 add_e015(w, r, rp, n, f"{n} not in the internal source {', '.join(isrc)}: {row.strip()[:50]}")
             continue
