@@ -431,3 +431,13 @@ class TestSpaceThousands(unittest.TestCase):
         self.assertIn("60000 h", n)
         self.assertIn("1000 kVA", n)
         self.assertNotIn("0 h", n)
+
+
+class TestDesignators(unittest.TestCase):
+    def test_not_quantities(self):
+        for s in ("UL 96A", "NFPA 101 108 lux", "Table 47 380 A", "SBC 401 A.729-1", "B9-14 kA",
+                  "SBC 801 604.3 second sentence"):
+            n = edka.numbers_in(s)
+            self.assertFalse({"96 A", "101108 lx", "47380 A", "401 A", "14 kA", "604.3 s"} & n, (s, n))
+        self.assertIn("108 lx", edka.numbers_in("NFPA 101 108 lux"))
+        self.assertIn("10 s", edka.numbers_in("within 10 seconds"))

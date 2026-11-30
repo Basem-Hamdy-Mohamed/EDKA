@@ -249,6 +249,13 @@ def parse_number(v):
     return float(v.replace(",", "."))                          # 0,5 or 1.5: decimal
 
 
+DESIGNATOR_RE = re.compile(r"\b(?:UL|NFPA|IEC|BS|EN|SBC|IEEE|NEC|DPS|SASO|ISO|ASTM|CGA|API|Table|Tables|Fig\.?|Figure|"
+                           r"Clause|Type|Annex|Part|Chapter|Ch\.)\s+[A-Z]?\d+[A-Za-z]?(?:[.\-/]\d+[A-Za-z]?)*")
+ITEM_ID_RE = re.compile(r"\b[A-Z]{1,3}\d*-[A-Z]?\d+(?:-\d+)*\b")
+ORDINAL_RE = re.compile(r"\bsecond(?=\s+(?:sentence|paragraph|line|row|column|item|bullet|exception|edition|part|"
+                        r"table|figure|step|stage|floor|level)\b)", re.I)
+
+
 def numbers_in(text, num_re=None):
     """Set of normalised 'value unit' strings, e.g. {'4 %', '1.5 h', '1000 V'}. Lines marked ⟦calc⟧ are skipped."""
     num_re = num_re or NUM_RE
@@ -257,6 +264,11 @@ def numbers_in(text, num_re=None):
         if CALC_MARK in line:
             continue
         line = re.sub(r"(\d*)\s?1⁄2", lambda m: (m.group(1) or "") + "½", line)  # 1 1/2 written with U+2044
+        # a standard, table or item designator is not a quantity: "NFPA 101 108 lux", "UL 96A", "Table 47 380 A",
+        # "SBC 401 A.729-1", "B9-14 kA" (item id), "Type 120 120 sec"
+        line = DESIGNATOR_RE.sub(" ", line)
+        line = ORDINAL_RE.sub(" ", line)          # "second sentence", "second paragraph": an ordinal, not seconds
+        line = ITEM_ID_RE.sub(" ", line)
         # '230/400 V' states 230 V and 400 V
         line = re.sub(r"(?<![\w.,/])(" + NUM_PART + r")/(" + NUM_PART + r")\s*([A-Za-z%°Ω][\w²³()°/%]*)",
                       lambda m: f"{m.group(1)} {m.group(3)} {m.group(2)} {m.group(3)}", line)
@@ -2415,6 +2427,8 @@ def cmd_hash(root, raw_root=None, force=()):
     for s in reg:
         if not isinstance(s, dict) or not s.get("id"):
             continue
+        if s.get("live") is True:
+            print(f"{s['id']}: live source, not hashed"); continue
         raw = w.raw_path(s)
         if not raw.is_file():
             print(f"{s['id']}: raw missing ({s.get('raw')})"); continue
